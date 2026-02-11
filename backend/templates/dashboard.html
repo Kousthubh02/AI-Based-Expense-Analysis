@@ -1,0 +1,439 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="hero">
+  <div>
+    <h1>Statement Categorizer</h1>
+    <p class="subtext">Upload a bank statement and instantly see needs vs wants, category totals, and rules-based categorization.</p>
+  </div>
+</section>
+
+<section class="card upload-card">
+  <div class="card-header">
+    <div>
+      <h2>Upload Statement</h2>
+      <p class="subtext">Supported formats: PDF, CSV. Files are processed locally in your container.</p>
+    </div>
+  </div>
+  <form method="post" enctype="multipart/form-data" class="form" id="upload-form">
+    {% csrf_token %}
+    <label class="dropzone" for="id_file">
+      <div class="dropzone-inner">
+      <div class="dropzone-icon">Upload</div>
+        <div class="dropzone-title">Drag & drop your statement</div>
+        <div class="dropzone-sub">or click to browse files</div>
+      </div>
+      {{ upload_form.file }}
+    </label>
+    <div class="form-footer">
+      <small class="hint">We only accept PDF/CSV statements from the last 6 months.</small>
+      <button type="submit" class="btn primary">Process Statement</button>
+    </div>
+  </form>
+</section>
+
+{% if results %}
+<section class="grid-two">
+  <div class="card summary-card">
+    <h2>Summary</h2>
+    <div class="summary-row">
+      <div class="label">Statement period</div>
+      <div class="value">{{ results.statement_period.start }} → {{ results.statement_period.end }}</div>
+    </div>
+    <div class="summary-badges">
+      <div class="badge needs">
+        <div class="label">Needs total</div>
+        <div class="value">{{ results.needs_total }}</div>
+      </div>
+      <div class="badge wants">
+        <div class="label">Wants total</div>
+        <div class="value">{{ results.wants_total }}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card chart-card">
+    <div class="card-header">
+      <h2>Category Mix</h2>
+      <p class="subtext">Zero-value categories are hidden.</p>
+    </div>
+    <div class="chart-wrap">
+      <canvas id="categoryChart" height="220"></canvas>
+      <div class="chart-center" id="chartCenter">
+        <div class="center-label">Total Spend</div>
+        <div class="center-value" id="chartTotal">0</div>
+        <div class="center-sub">This Period</div>
+      </div>
+    </div>
+    <div class="legend" id="chartLegend"></div>
+  </div>
+</section>
+
+<section class="card">
+  <div class="card-header">
+    <h2>Category Breakdown</h2>
+    <p class="subtext">Detailed totals by category</p>
+  </div>
+  <table class="table">
+    <thead>
+      <tr>
+        <th>Category</th>
+        <th class="right">Amount</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for category, amount in results.categories.items %}
+        <tr>
+          <td>{{ category }}</td>
+          <td class="right">{{ amount }}</td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</section>
+
+<section class="card uncategorized-card" id="uncategorizedPanel">
+  <button type="button" class="uncategorized-toggle" id="uncategorizedToggle" aria-expanded="false">
+    <div class="uncategorized-heading">
+      <div>
+        <h2>Uncategorized Transactions</h2>
+        <p class="subtext">Review and convert these into reusable rules.</p>
+      </div>
+      <div class="uncategorized-metrics">
+        <span class="pill">{{ results.uncategorized_count }} transactions</span>
+        <span class="pill">Total {{ results.uncategorized_total }}</span>
+      </div>
+    </div>
+    <span class="uncategorized-arrow" id="uncategorizedArrow">▾</span>
+  </button>
+
+  <div class="uncategorized-body" id="uncategorizedBody" hidden>
+    <div class="uncategorized-controls">
+      <input type="search" id="uncatSearch" placeholder="Search description or merchant" />
+      <select id="uncatSort">
+        <option value="date_desc">Newest first</option>
+        <option value="date_asc">Oldest first</option>
+        <option value="amount_desc">Highest amount</option>
+        <option value="amount_asc">Lowest amount</option>
+      </select>
+    </div>
+    <div class="table-scroll">
+      <table class="table uncategorized-table">
+        <thead>
+          <tr>
+            <th>Date</th>
+            <th>Description / Merchant</th>
+            <th>Category</th>
+            <th class="right">Amount</th>
+            <th>Account</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="uncatTableBody"></tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<div class="txn-modal" id="txnModal" hidden>
+  <div class="txn-modal-backdrop" id="txnModalBackdrop"></div>
+  <aside class="txn-drawer">
+    <div class="txn-drawer-header">
+      <h3>Transaction Details</h3>
+      <button type="button" id="txnModalClose" class="btn">Close</button>
+    </div>
+    <div class="txn-drawer-content" id="txnDrawerContent"></div>
+    <div class="txn-drawer-actions" id="txnDrawerActions"></div>
+  </aside>
+</div>
+{% endif %}
+
+{% if results %}
+  {{ results|json_script:"results-data" }}
+  {{ results.uncategorized_transactions|json_script:"uncat-data" }}
+{% endif %}
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script>
+// ---------------------------
+// UI helpers
+// ---------------------------
+const fileInput = document.getElementById("id_file");
+const dropzone = document.querySelector(".dropzone");
+
+if (fileInput && dropzone) {
+  dropzone.addEventListener("dragover", (event) => {
+    event.preventDefault();
+    dropzone.classList.add("dragover");
+  });
+  dropzone.addEventListener("dragleave", () => {
+    dropzone.classList.remove("dragover");
+  });
+  dropzone.addEventListener("drop", (event) => {
+    event.preventDefault();
+    dropzone.classList.remove("dragover");
+    const files = event.dataTransfer.files;
+    if (files && files.length) {
+      fileInput.files = files;
+      dropzone.classList.add("has-file");
+    }
+  });
+  fileInput.addEventListener("change", () => {
+    dropzone.classList.toggle("has-file", !!fileInput.files.length);
+  });
+}
+
+// ---------------------------
+// Chart rendering
+// ---------------------------
+const resultsDataEl = document.getElementById("results-data");
+let uncategorizedTxns = [];
+if (resultsDataEl) {
+  const results = JSON.parse(resultsDataEl.textContent);
+  const uncategorizedDataEl = document.getElementById("uncat-data");
+  uncategorizedTxns = uncategorizedDataEl ? JSON.parse(uncategorizedDataEl.textContent) : [];
+  const categories = results.categories || {};
+
+  const labels = [];
+  const values = [];
+  Object.entries(categories).forEach(([label, value]) => {
+    const numeric = Number(value);
+    if (numeric <= 0) return;
+    if (label.toLowerCase() === "self transfer") return;
+    labels.push(label);
+    values.push(numeric);
+  });
+
+  const total = values.reduce((a, b) => a + b, 0);
+
+  const ctx = document.getElementById("categoryChart");
+  if (ctx) {
+    const palette = {
+      "self transfer": "#e2e8f0",
+      default: [
+        "#4E342E", // deep brown
+        "#6D4C41", // cocoa
+        "#8D6E63", // taupe
+        "#A1887F", // warm brown
+        "#5D4037", // espresso
+        "#7B5E57", // mocha
+        "#9C7A6A", // latte
+        "#BCAAA4"  // sand
+      ]
+    };
+
+    const colors = labels.map((label, idx) => {
+      if (label.toLowerCase() === "self transfer") return palette["self transfer"];
+      return palette.default[idx % palette.default.length];
+    });
+
+    const legendEl = document.getElementById("chartLegend");
+    const totalEl = document.getElementById("chartTotal");
+    if (totalEl) totalEl.textContent = total.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    const chart = new Chart(ctx, {
+      type: "doughnut",
+      data: {
+        labels,
+        datasets: [{
+          data: values,
+          backgroundColor: colors,
+          borderWidth: 0,
+          hoverOffset: 8,
+          borderRadius: 0,
+          spacing: 4
+        }]
+      },
+      options: {
+        cutout: "70%",
+        radius: "85%",
+        plugins: {
+          legend: { display: false },
+          tooltip: {
+            callbacks: {
+              label: (ctx) => {
+                const pct = total ? ((ctx.parsed / total) * 100).toFixed(1) : 0;
+                const value = Number(ctx.parsed).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+                return `${ctx.label}: ${value} (${pct}%)`;
+              }
+            }
+          }
+        },
+        animation: {
+          duration: 900,
+          easing: "easeOutCubic"
+        },
+        hover: {
+          mode: "nearest",
+          intersect: true
+        }
+      }
+    });
+
+    // ---------------------------
+    // Custom legend
+    // ---------------------------
+    if (legendEl) {
+      legendEl.innerHTML = "";
+      labels.forEach((label, idx) => {
+        const pct = total ? (values[idx] / total) * 100 : 0;
+        if (pct < 5) return;
+        const pill = document.createElement("div");
+        pill.className = "legend-pill";
+        pill.innerHTML = `<span class="dot" style="background:${colors[idx]}"></span>${label} <span class="pct">${pct.toFixed(1)}%</span>`;
+        legendEl.appendChild(pill);
+      });
+    }
+  }
+}
+
+// ---------------------------
+// Uncategorized panel + table
+// ---------------------------
+const uncatToggle = document.getElementById("uncategorizedToggle");
+const uncatBody = document.getElementById("uncategorizedBody");
+const uncatArrow = document.getElementById("uncategorizedArrow");
+const uncatSearch = document.getElementById("uncatSearch");
+const uncatSort = document.getElementById("uncatSort");
+const uncatTableBody = document.getElementById("uncatTableBody");
+
+const txnModal = document.getElementById("txnModal");
+const txnModalBackdrop = document.getElementById("txnModalBackdrop");
+const txnModalClose = document.getElementById("txnModalClose");
+const txnDrawerContent = document.getElementById("txnDrawerContent");
+const txnDrawerActions = document.getElementById("txnDrawerActions");
+
+const escapeHtml = (value) =>
+  String(value || "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;");
+
+const formatMoney = (value) =>
+  Number(value).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+let uncatRows = Array.isArray(uncategorizedTxns) ? uncategorizedTxns : [];
+
+const sortRows = (rows, mode) => {
+  const copy = [...rows];
+  if (mode === "date_asc") {
+    copy.sort((a, b) => String(a.date).localeCompare(String(b.date)));
+  } else if (mode === "amount_desc") {
+    copy.sort((a, b) => Number(b.amount) - Number(a.amount));
+  } else if (mode === "amount_asc") {
+    copy.sort((a, b) => Number(a.amount) - Number(b.amount));
+  } else {
+    copy.sort((a, b) => String(b.date).localeCompare(String(a.date)));
+  }
+  return copy;
+};
+
+const filteredRows = () => {
+  const query = (uncatSearch?.value || "").trim().toLowerCase();
+  const mode = uncatSort?.value || "date_desc";
+  const rows = !query
+    ? uncatRows
+    : uncatRows.filter((row) => {
+        const merged = `${row.description || ""} ${row.merchant || ""}`.toLowerCase();
+        return merged.includes(query);
+      });
+  return sortRows(rows, mode);
+};
+
+const renderUncategorized = () => {
+  if (!uncatTableBody) return;
+  const rows = filteredRows();
+  if (!rows.length) {
+    uncatTableBody.innerHTML = `<tr><td colspan="6" class="empty-cell">No transactions found.</td></tr>`;
+    return;
+  }
+
+  uncatTableBody.innerHTML = rows
+    .map(
+      (row, index) => `
+      <tr>
+        <td>${escapeHtml(row.date)}</td>
+        <td>
+          <div class="txn-merchant">${escapeHtml(row.merchant || "-")}</div>
+          <div class="txn-desc">${escapeHtml(row.description)}</div>
+        </td>
+        <td><span class="tag muted">Uncategorized</span></td>
+        <td class="right">${formatMoney(row.amount)}</td>
+        <td>${escapeHtml(row.account || "-")}</td>
+        <td>
+          <div class="row-actions">
+            <button type="button" class="btn small view-detail-btn" data-index="${index}">View Details</button>
+            <a href="${escapeHtml(row.make_rule_url)}" class="btn small primary">Make Rule</a>
+          </div>
+        </td>
+      </tr>
+      `
+    )
+    .join("");
+};
+
+const openDetails = (row) => {
+  if (!txnModal || !txnDrawerContent || !txnDrawerActions) return;
+  txnDrawerContent.innerHTML = `
+    <div class="detail-item"><span>Transaction ID</span><strong>${escapeHtml(row.txn_id)}</strong></div>
+    <div class="detail-item"><span>Date</span><strong>${escapeHtml(row.date)}</strong></div>
+    <div class="detail-item"><span>Amount</span><strong>${formatMoney(row.amount)}</strong></div>
+    <div class="detail-item"><span>Account</span><strong>${escapeHtml(row.account || "-")}</strong></div>
+    <div class="detail-item"><span>Type</span><strong>${escapeHtml(row.txn_type || "debit")}</strong></div>
+    <div class="detail-item"><span>Suggested category</span><strong>${escapeHtml(row.suggested_category || "-")}</strong></div>
+    <div class="detail-item full"><span>Description</span><p>${escapeHtml(row.description)}</p></div>
+  `;
+  txnDrawerActions.innerHTML = `
+    <a href="${escapeHtml(row.make_rule_url)}" class="btn primary">Make Rule</a>
+  `;
+  txnModal.hidden = false;
+  document.body.classList.add("modal-open");
+};
+
+const closeDetails = () => {
+  if (!txnModal) return;
+  txnModal.hidden = true;
+  document.body.classList.remove("modal-open");
+};
+
+if (uncatToggle && uncatBody) {
+  uncatToggle.addEventListener("click", () => {
+    const expanded = uncatToggle.getAttribute("aria-expanded") === "true";
+    uncatToggle.setAttribute("aria-expanded", String(!expanded));
+    uncatBody.hidden = expanded;
+    if (uncatArrow) {
+      uncatArrow.classList.toggle("open", !expanded);
+    }
+  });
+}
+
+if (uncatSearch) {
+  uncatSearch.addEventListener("input", renderUncategorized);
+}
+if (uncatSort) {
+  uncatSort.addEventListener("change", renderUncategorized);
+}
+if (uncatTableBody) {
+  uncatTableBody.addEventListener("click", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    const button = target.closest(".view-detail-btn");
+    if (!button) return;
+    const idx = Number(button.dataset.index);
+    const rows = filteredRows();
+    const row = rows[idx];
+    if (row) {
+      openDetails(row);
+    }
+  });
+}
+if (txnModalClose) {
+  txnModalClose.addEventListener("click", closeDetails);
+}
+if (txnModalBackdrop) {
+  txnModalBackdrop.addEventListener("click", closeDetails);
+}
+
+renderUncategorized();
+</script>
+{% endblock %}

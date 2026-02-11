@@ -1,0 +1,40 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Statement Categorizer</title>
+    <link rel="stylesheet" href="{% static 'app.css' %}?v=3" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="container">
+        <div class="brand">Statement Categorizer</div>
+        <nav class="nav">
+          <a href="/">Dashboard</a>
+          <a href="/rules/">Rules</a>
+        </nav>
+      </div>
+    </header>
+
+    <main class="container">
+      {% if messages %}
+        <div class="toast-stack" id="toastStack">
+          {% for message in messages %}
+            <div class="toast {{ message.tags }}">{{ message }}</div>
+          {% endfor %}
+        </div>
+      {% endif %}
+      {% block content %}{% endblock %}
+    </main>
+
+    <script>
+      // Toast auto-dismiss
+      const toasts = document.querySelectorAll(".toast");
+      toasts.forEach((toast, idx) => {
+        setTimeout(() => toast.classList.add("hide"), 2600 + idx * 200);
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="card">
+  <h1>Delete Rule</h1>
+  <p>Are you sure you want to delete <strong>{{ rule.vendor_keyword }}</strong>?</p>
+  <form method="post" class="form">
+    {% csrf_token %}
+    <div class="actions">
+      <button type="submit" class="btn danger">Delete</button>
+      <a class="btn" href="/rules/">Cancel</a>
+    </div>
+  </form>
+</section>
+{% endblock %}

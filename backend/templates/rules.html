@@ -1,0 +1,221 @@
+{% extends "base.html" %}
+
+{% block content %}
+<section class="hero">
+  <h1>Rules</h1>
+  <p class="subtext">Build precise categorization rules with vendor keywords, exact amounts, or ranges.</p>
+</section>
+
+<section class="grid-two">
+  <div class="card">
+    <div class="card-header">
+      <div>
+        <h2>Create Rule</h2>
+        <p class="subtext">Use a simple keyword and optional amount or range. We handle matching automatically.</p>
+      </div>
+    </div>
+    <form method="post" class="form">
+      {% csrf_token %}
+      <div class="form-row">
+        <label for="vendor-keywords-input">Vendor keywords</label>
+        <div class="tag-input" id="vendor-keywords">
+          {{ form.vendor_keyword }}
+          <div class="tag-input-inner" id="vendor-keywords-list"></div>
+          <input
+            type="text"
+            id="vendor-keywords-input"
+            class="tag-input-field"
+            placeholder="Type a keyword and press Enter"
+            autocomplete="off"
+          />
+        </div>
+        <small class="hint">Press Enter after each keyword. Leave empty to match any vendor.</small>
+      </div>
+      <div class="form-row">
+        {{ form.category.label_tag }} {{ form.category }}
+      </div>
+      <div class="form-row" id="new-category-row">
+        {{ form.new_category.label_tag }} {{ form.new_category }}
+        <small class="hint">Required when “Add new category…” is selected.</small>
+      </div>
+      <!-- Amount condition selector (segmented control for clarity) -->
+      <div class="segmented-control" role="group" aria-label="Amount condition">
+        <button type="button" class="segment active" data-mode="exact">Exact amount</button>
+        <button type="button" class="segment" data-mode="range">Amount range</button>
+      </div>
+      <div class="form-row" id="exact-amount-row">
+        {{ form.amount.label_tag }} {{ form.amount }}
+        <small class="hint">Leave empty to match any amount.</small>
+      </div>
+      <div class="form-grid" id="range-grid">
+        <div class="form-row">
+          {{ form.min_amount.label_tag }} {{ form.min_amount }}
+        </div>
+        <div class="form-row">
+          {{ form.max_amount.label_tag }} {{ form.max_amount }}
+        </div>
+      </div>
+      <div class="form-row toggle-row">
+        <div class="toggle-text">
+          <div class="toggle-title">Rule is active</div>
+          <div class="toggle-sub">Inactive rules won’t be used for classification.</div>
+        </div>
+        <label class="switch">
+          {{ form.is_active }}
+          <span class="slider"></span>
+        </label>
+      </div>
+      <div class="helper">
+        <strong>Examples</strong>
+        <ul>
+          <li><code>play store</code> + amount <code>299</code> → youtube</li>
+          <li>Range: min <code>0</code> and max <code>15</code></li>
+        </ul>
+      </div>
+      <button type="submit" class="btn primary">Create Rule</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <h2>Existing Rules</h2>
+      <span class="pill">{{ rules|length }} rules</span>
+    </div>
+    <div class="rule-list">
+      {% for rule in rules %}
+        <div class="rule-card">
+          <div class="rule-main">
+            <div class="rule-title">{{ rule.vendor_keyword|default:"(any vendor)" }}</div>
+            <div class="rule-sub">Category: <strong>{{ rule.category }}</strong></div>
+          </div>
+          <div class="rule-meta">
+            {% if rule.ranges.all %}
+              <span class="tag">range</span>
+              {% for r in rule.ranges.all %}
+                <span class="tag">₹ {{ r.min_amount|default:"" }}-{{ r.max_amount|default:"" }}</span>
+              {% endfor %}
+            {% else %}
+              <span class="tag">exact</span>
+              {% if rule.amount %}<span class="tag">₹ {{ rule.amount }}</span>{% endif %}
+            {% endif %}
+            {% if rule.is_active %}
+              <span class="tag success">Active</span>
+            {% else %}
+              <span class="tag muted">Inactive</span>
+            {% endif %}
+          </div>
+          <div class="rule-actions">
+            <a class="btn" href="/rules/{{ rule.id }}/edit/">Edit</a>
+            <form method="post" action="/rules/{{ rule.id }}/delete/">
+              {% csrf_token %}
+              <button class="btn danger" type="submit">Delete</button>
+            </form>
+          </div>
+        </div>
+      {% empty %}
+        <p class="subtext">No rules yet. Create your first rule.</p>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<script>
+// Show new category field when "Add new category..." is selected
+const categorySelect = document.getElementById("id_category");
+const newCategoryRow = document.getElementById("new-category-row");
+if (categorySelect && newCategoryRow) {
+  const toggleNewCategory = () => {
+    newCategoryRow.style.display = categorySelect.value === "__new__" ? "block" : "none";
+  };
+  categorySelect.addEventListener("change", toggleNewCategory);
+  toggleNewCategory();
+}
+
+// Tag-style keyword input
+const keywordInput = document.getElementById("vendor-keywords-input");
+const keywordList = document.getElementById("vendor-keywords-list");
+const keywordHidden = document.getElementById("id_vendor_keyword");
+if (keywordHidden) {
+  keywordHidden.type = "hidden";
+}
+
+const keywords = new Set();
+const syncHidden = () => {
+  if (keywordHidden) {
+    keywordHidden.value = Array.from(keywords).join(", ");
+  }
+};
+
+const renderKeywords = () => {
+  if (!keywordList) return;
+  keywordList.innerHTML = "";
+  keywords.forEach((word) => {
+    const chip = document.createElement("span");
+    chip.className = "tag-chip";
+    chip.innerHTML = `${word}<button type="button" aria-label="Remove ${word}">×</button>`;
+    chip.querySelector("button").addEventListener("click", () => {
+      keywords.delete(word);
+      renderKeywords();
+      syncHidden();
+    });
+    keywordList.appendChild(chip);
+  });
+};
+
+const addKeyword = (value) => {
+  const cleaned = value.trim();
+  if (!cleaned) return;
+  keywords.add(cleaned);
+  renderKeywords();
+  syncHidden();
+};
+
+if (keywordInput) {
+  keywordInput.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === ",") {
+      event.preventDefault();
+      addKeyword(keywordInput.value);
+      keywordInput.value = "";
+    }
+  });
+  keywordInput.addEventListener("blur", () => {
+    if (keywordInput.value.trim()) {
+      addKeyword(keywordInput.value);
+      keywordInput.value = "";
+    }
+  });
+}
+
+// Initialize from existing value (edit flow or server-rendered validation)
+if (keywordHidden && keywordHidden.value) {
+  keywordHidden.value
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .forEach((value) => keywords.add(value));
+  renderKeywords();
+  syncHidden();
+}
+
+// Hide range fields when exact amount is provided
+const amountInput = document.getElementById("id_amount");
+const rangeGrid = document.getElementById("range-grid");
+const exactRow = document.getElementById("exact-amount-row");
+const segments = document.querySelectorAll(".segment");
+if (amountInput && rangeGrid && exactRow && segments.length) {
+  const setMode = (mode) => {
+    segments.forEach(tab => tab.classList.toggle("active", tab.dataset.mode === mode));
+    exactRow.style.display = mode === "exact" ? "block" : "none";
+    rangeGrid.style.display = mode === "range" ? "grid" : "none";
+    if (mode === "exact") {
+      document.getElementById("id_min_amount").value = "";
+      document.getElementById("id_max_amount").value = "";
+    } else {
+      amountInput.value = "";
+    }
+  };
+  segments.forEach(tab => tab.addEventListener("click", () => setMode(tab.dataset.mode)));
+  setMode("exact");
+}
+</script>
+{% endblock %}
